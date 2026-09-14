@@ -104,10 +104,20 @@ function buildTemplateComponents(params) {
     if (params.body && params.body.length) {
       components.push({
         type: 'body',
-        parameters: params.body.map(val => ({
-          type: 'text',
-          text: String(val)
-        }))
+        parameters: params.body.map(item => {
+          if (typeof item === 'object' && item !== null) {
+            const paramObj = {
+              type: 'text',
+              text: String(item.text ?? item.value ?? '')
+            };
+            const paramName = item.parameter_name || item.key;
+            if (paramName && isNaN(Number(paramName)) && paramName !== 'header_image') {
+              paramObj.parameter_name = String(paramName);
+            }
+            return paramObj;
+          }
+          return { type: 'text', text: String(item) };
+        })
       });
     }
     return components;
@@ -153,10 +163,15 @@ function buildTemplateComponents(params) {
         image: { link: imgLink }
       });
     } else {
-      bodyParams.push({
+      const textParam = {
         type: 'text',
         text: val
-      });
+      };
+      const paramName = (typeof p === 'object' && p) ? (p.parameter_name || p.key) : null;
+      if (paramName && isNaN(Number(paramName)) && paramName !== 'header_image') {
+        textParam.parameter_name = String(paramName);
+      }
+      bodyParams.push(textParam);
     }
   }
 
@@ -473,7 +488,7 @@ async function createMetaTemplate(adminUserId, templateData) {
 
   // 2. Body component (required)
   const bodyComponent = { type: 'BODY', text: bodyText };
-  const varMatches = (bodyText || '').match(/\{\{(\d+)\}\}/g) || [];
+  const varMatches = (bodyText || '').match(/\{\{([a-zA-Z0-9_]+)\}\}/g) || [];
   const requiredVarCount = new Set(varMatches).size;
 
   if (requiredVarCount > 0) {

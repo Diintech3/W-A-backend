@@ -304,21 +304,25 @@ exports.adminCreateTemplateOnMeta = async (req, res) => {
     const bodyParams = [];
 
     if (finalHeaderText) {
-      const headerMatches = finalHeaderText.match(/\{\{(\d+)\}\}/g);
+      const headerMatches = finalHeaderText.match(/\{\{([a-zA-Z0-9_]+)\}\}/g);
       if (headerMatches) {
-        finalHeaderText = finalHeaderText.replace(/\{\{(\d+)\}\}/g, '{{1}}');
+        finalHeaderText = finalHeaderText.replace(/\{\{([a-zA-Z0-9_]+)\}\}/g, '{{1}}');
         headerParams.push(userVariables[varIndex]?.value || 'header_sample');
         varIndex += headerMatches.length;
       }
     }
 
     if (finalBodyText) {
-      const bodyMatches = finalBodyText.match(/\{\{(\d+)\}\}/g);
+      const bodyMatches = finalBodyText.match(/\{\{([a-zA-Z0-9_]+)\}\}/g);
       if (bodyMatches) {
-        const uniqueNums = [...new Set(bodyMatches.map(m => parseInt(m.match(/\d+/)[0])))].sort((a,b)=>a-b);
-        uniqueNums.forEach((num, index) => {
+        const uniqueKeys = [];
+        for (const m of bodyMatches) {
+          const k = m.replace(/[{}]/g, '').trim();
+          if (k && !uniqueKeys.includes(k)) uniqueKeys.push(k);
+        }
+        uniqueKeys.forEach((key, index) => {
           const metaNum = index + 1;
-          const regex = new RegExp(`\\{\\{${num}\\}\\}`, 'g');
+          const regex = new RegExp(`\\{\\{${key}\\}\\}`, 'g');
           finalBodyText = finalBodyText.replace(regex, `{{${metaNum}}}`);
           bodyParams.push(userVariables[varIndex]?.value || `sample_${metaNum}`);
           varIndex++;
@@ -570,11 +574,14 @@ exports.metaSync = async (req, res) => {
 
       const bodyComp = (mt.components || []).find((c) => c.type === 'BODY');
       const bodyText = bodyComp?.text || '';
-      const varMatches = bodyText.match(/\{\{(\d+)\}\}/g) || [];
-      const uniqueVars = [...new Set(varMatches)];
-      uniqueVars.forEach((v) => {
-        const num = v.replace(/[{}]/g, '');
-        sampleParams.push({ key: num, value: `sample_${num}` });
+      const varMatches = bodyText.match(/\{\{([a-zA-Z0-9_]+)\}\}/g) || [];
+      const uniqueVars = [];
+      for (const v of varMatches) {
+        const k = v.replace(/[{}]/g, '').trim();
+        if (k && !uniqueVars.includes(k)) uniqueVars.push(k);
+      }
+      uniqueVars.forEach((k) => {
+        sampleParams.push({ key: k, value: `sample_${k}` });
       });
 
       const displayName = mt.name.replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
@@ -646,23 +653,27 @@ exports.adminApproveAndSubmit = async (req, res) => {
     const bodyParams = [];
 
     if (finalHeaderText) {
-      const headerMatches = finalHeaderText.match(/\{\{(\d+)\}\}/g);
+      const headerMatches = finalHeaderText.match(/\{\{([a-zA-Z0-9_]+)\}\}/g);
       if (headerMatches) {
-        finalHeaderText = finalHeaderText.replace(/\{\{(\d+)\}\}/g, '{{1}}');
+        finalHeaderText = finalHeaderText.replace(/\{\{([a-zA-Z0-9_]+)\}\}/g, '{{1}}');
         headerParams.push(sampleParams[varIndex]?.value || 'header_sample');
         varIndex += headerMatches.length;
       }
     }
 
     if (finalBodyText) {
-      const bodyMatches = finalBodyText.match(/\{\{(\d+)\}\}/g);
+      const bodyMatches = finalBodyText.match(/\{\{([a-zA-Z0-9_]+)\}\}/g);
       if (bodyMatches) {
-        const uniqueNums = [...new Set(bodyMatches.map(m => parseInt(m.match(/\d+/)[0])))].sort((a,b)=>a-b);
-        uniqueNums.forEach((num, index) => {
+        const uniqueKeys = [];
+        for (const m of bodyMatches) {
+          const k = m.replace(/[{}]/g, '').trim();
+          if (k && !uniqueKeys.includes(k)) uniqueKeys.push(k);
+        }
+        uniqueKeys.forEach((key, index) => {
           const metaNum = index + 1;
-          const regex = new RegExp(`\\{\\{${num}\\}\\}`, 'g');
+          const regex = new RegExp(`\\{\\{${key}\\}\\}`, 'g');
           finalBodyText = finalBodyText.replace(regex, `{{${metaNum}}}`);
-          const val = sampleParams.find(p => String(p.key) === String(num) || String(p.key) === String(metaNum))?.value || sampleParams[varIndex]?.value || (index === 0 ? 'Rahul' : `Sample ${metaNum}`);
+          const val = sampleParams.find(p => String(p.key).toLowerCase() === String(key).toLowerCase() || String(p.key) === String(metaNum))?.value || sampleParams[varIndex]?.value || (index === 0 ? 'Rahul' : `Sample ${metaNum}`);
           bodyParams.push(val);
           varIndex++;
         });

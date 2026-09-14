@@ -11,7 +11,6 @@ const aiAgentSchema = new mongoose.Schema(
     externalAgentId: {
       type: String,
       required: true,
-      unique: true,
     },
     isActive: {
       type: Boolean,

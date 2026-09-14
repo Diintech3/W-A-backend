@@ -26,6 +26,7 @@ const superadminRoutes = require('./routes/superadmin.routes');
 const adminRoutes = require('./routes/admin.routes');
 const photoshareRoutes = require('./routes/photoshare.routes');
 const partnerRoutes = require('./routes/partner.routes');
+const reviewRoutes = require('./routes/review.routes');
 const { protect } = require('./middleware/auth.middleware');
 const authController = require('./controllers/auth.controller');
 
@@ -64,6 +65,9 @@ app.use('/api', async (req, res, next) => {
 
   // Exclude Partner Integration APIs (authorized via partner middleware)
   if (req.path.startsWith('/partner')) return next();
+
+  // Exclude Public Review Landing APIs (scanned by guest customers without login)
+  if (req.path.startsWith('/reviews/public')) return next();
 
   const providedKey = req.headers['x-api-key'];
 
@@ -115,6 +119,7 @@ app.use('/api/superadmin', superadminRoutes);
 app.use('/api/admin', adminRoutes);
 app.use('/api/photoshare', photoshareRoutes);
 app.use('/api/partner', partnerRoutes);
+app.use('/api/reviews', reviewRoutes);
 
 app.get('/api/health', (req, res) => {
   res.json({ success: true, data: { ok: true }, message: 'OK' });

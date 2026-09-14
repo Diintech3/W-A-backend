@@ -155,20 +155,33 @@ function resolveTemplateVariables(contact, variableMapping = [], template) {
     });
   }
 
-  // 2. Count actual body variables in template text (e.g. {{1}}, {{2}})
+  // 2. Count actual body variables in template text (e.g. {{1}}, {{customer_name}}, {{name}})
   const textToScan = (template?.bodyPreview || template?.body || template?.content || '');
-  const matches = textToScan.match(/\{\{(\d+)\}\}/g) || [];
-  const bodyVarNumbers = [...new Set(matches.map(m => m.replace(/[{}]/g, '')))].sort((a, b) => Number(a) - Number(b));
-  const expectedBodyVarCount = bodyVarNumbers.length;
+  const matches = textToScan.match(/\{\{([a-zA-Z0-9_]+)\}\}/g) || [];
+  const bodyVarKeys = [];
+  for (const m of matches) {
+    const rawName = m.replace(/[{}]/g, '').trim();
+    if (rawName && !bodyVarKeys.includes(rawName)) {
+      bodyVarKeys.push(rawName);
+    }
+  }
+  const expectedBodyVarCount = bodyVarKeys.length;
 
   if (expectedBodyVarCount > 0) {
-    // Filter sampleParams to only numeric/body keys (exclude 'header_image')
-    const sampleBodyParams = (template?.sampleParams || []).filter(p => p.key !== 'header_image' && !isNaN(Number(p.key)));
+    // Filter sampleParams to body keys (exclude 'header_image')
+    const sampleBodyParams = (template?.sampleParams || []).filter(p => p.key !== 'header_image');
 
     for (let i = 0; i < expectedBodyVarCount; i++) {
-      const varNum = bodyVarNumbers[i];
-      const mapItem = mappings.find(m => String(m.position) === String(varNum) || String(m.position) === String(i + 1));
-      const sampleItem = sampleBodyParams.find(p => String(p.key) === String(varNum) || String(p.key) === String(i + 1));
+      const varKey = bodyVarKeys[i];
+      const mapItem = mappings.find(m => 
+        String(m.position).toLowerCase() === String(varKey).toLowerCase() || 
+        String(m.position) === String(i + 1) ||
+        String(m.key || '').toLowerCase() === String(varKey).toLowerCase()
+      );
+      const sampleItem = sampleBodyParams.find(p => 
+        String(p.key).toLowerCase() === String(varKey).toLowerCase() || 
+        String(p.key) === String(i + 1)
+      );
 
       let val = '';
       if (mapItem) {
@@ -180,22 +193,34 @@ function resolveTemplateVariables(contact, variableMapping = [], template) {
         else if (source.startsWith('tag:') && contact?.tags?.length) val = contact.tags[0] || fallback;
         else val = fallback || contact?.name || 'Customer';
       } else if (sampleItem && sampleItem.value) {
-        // If 1st variable, prefer contact name if sample is generic, else use sample value
-        if (i === 0 && contact?.name && !sampleItem.value.startsWith('http')) {
+        // If 1st variable or named customer/name, prefer contact name if not URL, else use sample value
+        const isNameVar = /^(1|name|customer_name|client_name|full_name|user_name)$/i.test(varKey) || i === 0;
+        if (isNameVar && contact?.name && !sampleItem.value.startsWith('http')) {
           val = contact.name;
         } else {
           val = sampleItem.value;
         }
       } else {
-        val = i === 0 ? (contact?.name || 'Customer') : `Value ${i + 1}`;
+        const isNameVar = /^(1|name|customer_name|client_name|full_name|user_name)$/i.test(varKey) || i === 0;
+        if (isNameVar) {
+          val = contact?.name || contact?.phone || 'Customer';
+        } else if (/^(phone|mobile|contact)$/i.test(varKey)) {
+          val = contact?.phone || '';
+        } else if (/^(email)$/i.test(varKey)) {
+          val = contact?.email || '';
+        } else {
+          val = `Value ${i + 1}`;
+        }
       }
+
+      val = String(val || contact?.name || 'Customer').trim();
 
       params.push({
         type: 'text',
-        text: String(val).trim(),
-        parameter_name: String(varNum),
-        key: String(varNum),
-        value: String(val).trim(),
+        text: val,
+        parameter_name: String(varKey),
+        key: String(varKey),
+        value: val,
       });
     }
   }
