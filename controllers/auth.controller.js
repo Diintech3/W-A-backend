@@ -28,6 +28,9 @@ function setRefreshCookie(res, token) {
 
 function sanitizeUser(userDoc) {
   const u = userDoc.toObject ? userDoc.toObject() : { ...userDoc };
+  if (Object.prototype.hasOwnProperty.call(u, 'whatsappAccessToken')) {
+    u.hasAccessToken = Boolean(u.whatsappAccessToken);
+  }
   delete u.password;
   delete u.refreshToken;
   delete u.whatsappAccessToken;
@@ -166,7 +169,7 @@ exports.logout = async (req, res) => {
 
 exports.me = async (req, res) => {
   try {
-    const user = await User.findById(req.user._id);
+    const user = await User.findById(req.user._id).select('+whatsappAccessToken');
     const u = sanitizeUser(user);
     if (user.role === 'client') {
       const agent = await AIAgent.findOne({ userId: user._id });
@@ -206,9 +209,13 @@ exports.refresh = async (req, res) => {
 
 exports.resetPassword = async (req, res) => {
   try {
+    const configuredKey = process.env.ADMIN_RESET_KEY;
+    if (!configuredKey) {
+      return fail(res, 'Password reset endpoint is disabled', 403);
+    }
     const { email, newPassword, adminKey } = req.body;
-    if (adminKey !== 'hexstack@reset2026') return fail(res, 'Unauthorized', 401);
-    const user = await User.findOne({ email: email.toLowerCase() }).select('+password');
+    if (!email || !newPassword || adminKey !== configuredKey) return fail(res, 'Unauthorized', 401);
+    const user = await User.findOne({ email: String(email).toLowerCase().trim() }).select('+password');
     if (!user) return fail(res, 'User not found', 404);
     user.password = newPassword;
     await user.save();
@@ -220,24 +227,66 @@ exports.resetPassword = async (req, res) => {
 
 exports.connectWhatsApp = async (req, res) => {
   try {
-    const { whatsappPhoneNumberId, whatsappAccessToken, whatsappWabaId } = req.body;
+    const { whatsappPhoneNumberId, whatsappAccessToken, whatsappWabaId, skipVerify } = req.body;
     if (!whatsappPhoneNumberId || !whatsappAccessToken) {
       return fail(res, 'Phone Number ID and Access Token are required');
     }
+    const cleanPhoneId = String(whatsappPhoneNumberId).trim();
+    const cleanToken = String(whatsappAccessToken).trim();
+    const cleanWabaId = whatsappWabaId ? String(whatsappWabaId).trim() : '';
+
+    // Verify credentials with Meta Graph API unless explicitly skipped
+    if (skipVerify !== true) {
+      try {
+        const axios = require('axios');
+        const version = process.env.WHATSAPP_API_VERSION || 'v19.0';
+        await axios.get(`https://graph.facebook.com/${version}/${cleanPhoneId}`, {
+          params: { fields: 'id,display_phone_number,verified_name' },
+          headers: { Authorization: `Bearer ${cleanToken}` },
+          timeout: 10000,
+        });
+      } catch (metaErr) {
+        const msg =
+          metaErr.response?.data?.error?.message ||
+          metaErr.message ||
+          'Invalid WhatsApp Phone Number ID or Access Token';
+        return fail(res, `WhatsApp credential verification failed: ${msg}`, 400);
+      }
+    }
+
     const updatePayload = {
-      whatsappPhoneNumberId: String(whatsappPhoneNumberId).trim(),
-      whatsappAccessToken: String(whatsappAccessToken).trim(),
+      whatsappPhoneNumberId: cleanPhoneId,
+      whatsappAccessToken: cleanToken,
     };
-    // WABA ID optional hai — agar diya ho to save karo
-    if (whatsappWabaId && String(whatsappWabaId).trim()) {
-      updatePayload.whatsappWabaId = String(whatsappWabaId).trim();
+    if (cleanWabaId) {
+      updatePayload.whatsappWabaId = cleanWabaId;
     }
     const targetId = req.targetUserId || req.user._id;
     await User.findByIdAndUpdate(targetId, updatePayload);
-    const user = await User.findById(targetId);
+    const user = await User.findById(targetId).select('+whatsappAccessToken');
     return success(res, { user: sanitizeUser(user) }, 'WhatsApp connected');
   } catch (e) {
     return fail(res, e.message || 'Failed to save connection', 500);
+  }
+};
+
+exports.disconnectWhatsApp = async (req, res) => {
+  try {
+    const targetId = req.targetUserId || req.user._id;
+    const clearWaba = req.body?.clearWaba !== false;
+    const updatePayload = {
+      whatsappPhoneNumberId: '',
+      whatsappAccessToken: '',
+    };
+    if (clearWaba) {
+      updatePayload.whatsappWabaId = '';
+    }
+    await User.findByIdAndUpdate(targetId, updatePayload);
+    const user = await User.findById(targetId).select('+whatsappAccessToken');
+    if (!user) return fail(res, 'User not found', 404);
+    return success(res, { user: sanitizeUser(user) }, 'WhatsApp disconnected successfully');
+  } catch (e) {
+    return fail(res, e.message || 'Failed to disconnect WhatsApp', 500);
   }
 };
 

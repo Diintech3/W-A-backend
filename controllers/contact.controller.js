@@ -1,3 +1,4 @@
+const mongoose = require('mongoose');
 const Contact = require('../models/Contact');
 const ContactGroup = require('../models/ContactGroup');
 const { success, fail } = require('../utils/apiResponse');
@@ -39,6 +40,7 @@ exports.importContacts = async (req, res) => {
 
     const created = [];
     const skipped = [];
+    const targetUserId = req.targetUserId || req.user._id;
 
     for (const row of rows) {
       const phoneRaw = row.phone || row.Phone || row.mobile || row.Mobile || row.number;
@@ -52,7 +54,7 @@ exports.importContacts = async (req, res) => {
       const targetGroup = req.body.groupId || req.body.group;
       try {
         const c = await Contact.create({
-          userId: req.user._id,
+          userId: targetUserId,
           name: String(nameRaw).trim() || 'Unknown',
           phone: norm,
           email: String(emailRaw).trim(),
@@ -82,7 +84,14 @@ exports.listContacts = async (req, res) => {
     const page = Math.max(1, Number(req.query.page) || 1);
     const limit = Math.min(100, Math.max(1, Number(req.query.limit) || 20));
     const search = (req.query.search || '').trim();
-    const filter = { userId: req.targetUserId };
+    const groupFilter = (req.query.group || req.query.groupId || '').trim();
+    const filter = { userId: req.targetUserId || req.user._id };
+    if (groupFilter) {
+      if (!mongoose.Types.ObjectId.isValid(groupFilter)) {
+        return fail(res, 'Invalid group ID filter', 400);
+      }
+      filter.group = groupFilter;
+    }
     if (search) {
       filter.$or = [
         { name: new RegExp(search.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i') },
@@ -108,7 +117,10 @@ exports.listContacts = async (req, res) => {
 
 exports.deleteContact = async (req, res) => {
   try {
-    const c = await Contact.findOneAndDelete({ _id: req.params.id, userId: req.user._id });
+    const c = await Contact.findOneAndDelete({
+      _id: req.params.id,
+      userId: req.targetUserId || req.user._id,
+    });
     if (!c) return fail(res, 'Contact not found', 404);
     return success(res, null, 'Contact deleted');
   } catch (e) {
@@ -132,7 +144,7 @@ exports.updateContact = async (req, res) => {
     }
 
     const contact = await Contact.findOneAndUpdate(
-      { _id: req.params.id, userId: req.user._id },
+      { _id: req.params.id, userId: req.targetUserId || req.user._id },
       update,
       { new: true }
     ).populate('group', 'name');
@@ -177,8 +189,13 @@ exports.listGroups = async (req, res) => {
 
 exports.deleteGroup = async (req, res) => {
   try {
-    const group = await ContactGroup.findOneAndDelete({ _id: req.params.id, userId: req.user._id });
+    const targetUserId = req.targetUserId || req.user._id;
+    const group = await ContactGroup.findOneAndDelete({ _id: req.params.id, userId: targetUserId });
     if (!group) return fail(res, 'Group not found', 404);
+    await Contact.updateMany(
+      { userId: targetUserId, group: group._id },
+      { $pull: { group: group._id } }
+    );
     return success(res, null, 'Group deleted');
   } catch (e) {
     return fail(res, e.message || 'Failed to delete group', 500);

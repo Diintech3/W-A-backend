@@ -102,6 +102,7 @@ app.use('/api', async (req, res, next) => {
 
 app.use('/api/auth', authRoutes);
 app.post('/api/whatsapp/connect', protect, clientScope, authController.connectWhatsApp);
+app.post('/api/whatsapp/disconnect', protect, clientScope, authController.disconnectWhatsApp);
 app.post('/api/whatsapp/agent', protect, clientScope, authController.saveAIAgentId);
 app.get('/api/whatsapp/agent', protect, clientScope, authController.getAIAgentId);
 app.post('/api/settings/ai-agent', protect, clientScope, authController.saveAIAgentId);

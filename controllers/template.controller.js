@@ -30,11 +30,12 @@ exports.listTemplates = async (req, res) => {
   try {
     const templates = await Template.find({ assignedTo: req.targetUserId }).sort({ createdAt: -1 });
 
-    // Auto-sync pending templates with Meta in background
+    // Auto-sync pending templates with Meta (prefer client's own WABA if configured, fallback to parentAdmin)
     try {
-      const user = await User.findById(req.targetUserId);
-      const adminId = user?.parentAdmin || req.targetUserId;
-      const metaTemplates = await fetchMetaTemplates(adminId);
+      const user = await User.findById(req.targetUserId).select('+whatsappAccessToken');
+      const hasOwnWaba = Boolean(user?.whatsappWabaId && user?.whatsappAccessToken);
+      const syncOwnerId = hasOwnWaba ? req.targetUserId : (user?.parentAdmin || req.targetUserId);
+      const metaTemplates = await fetchMetaTemplates(syncOwnerId);
       for (const t of templates) {
         const match = metaTemplates.find(
           (m) => m.name.toLowerCase() === (t.whatsappTemplateName || '').toLowerCase()
@@ -587,13 +588,26 @@ exports.metaSync = async (req, res) => {
       const displayName = mt.name.replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
       const existing = await Template.findOne({ userId: req.user._id, whatsappTemplateName: mt.name, assignedTo: null });
       if (existing) {
+        const isPermanentR2 =
+          existing.mediaUrl &&
+          existing.mediaUrl.includes('.r2.dev') &&
+          !existing.mediaUrl.startsWith('blob:');
         existing.languageCode = mt.language || 'en';
         existing.bodyPreview = bodyText || existing.bodyPreview;
         existing.headerText = headerText || existing.headerText;
         existing.headerType = hasImageHeader ? 'IMAGE' : (headerText ? 'TEXT' : 'NONE');
-        existing.mediaUrl = metaImg || existing.mediaUrl || '';
+        if (!isPermanentR2) {
+          existing.mediaUrl = metaImg || existing.mediaUrl || '';
+        }
         existing.metaStatus = mt.status;
-        existing.sampleParams = sampleParams;
+        if (hasImageHeader && isPermanentR2) {
+          const merged = sampleParams.map((p) =>
+            p.key === 'header_image' ? { key: 'header_image', value: existing.mediaUrl } : p
+          );
+          existing.sampleParams = merged;
+        } else {
+          existing.sampleParams = sampleParams;
+        }
         await existing.save();
         updated++;
       } else {
@@ -680,8 +694,17 @@ exports.adminApproveAndSubmit = async (req, res) => {
       }
     }
 
+    // Prefer assigned client's own WABA if configured, otherwise fallback to admin's WABA
+    let metaOwnerId = req.user._id;
+    if (template.assignedTo) {
+      const assignedClient = await User.findById(template.assignedTo).select('+whatsappAccessToken');
+      if (assignedClient?.whatsappWabaId && assignedClient?.whatsappAccessToken) {
+        metaOwnerId = assignedClient._id;
+      }
+    }
+
     // Submit to Meta
-    const metaResponse = await createMetaTemplate(req.user._id, {
+    const metaResponse = await createMetaTemplate(metaOwnerId, {
       name: template.whatsappTemplateName,
       category: template.category || 'MARKETING',
       language: template.languageCode || 'en',

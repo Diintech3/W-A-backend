@@ -347,15 +347,8 @@ async function runDripSchedulerCycle() {
           continue;
         }
 
-        // Guard 5: Live Template Approval Safety Check
-        let template = await Template.findById(currentStep.templateId);
-        if (!template) {
-          // If template doc missing, check by whatsappTemplateName or fallback
-          template = await Template.findOne({
-            $or: [{ userId: enrollment.userId }, { assignedTo: enrollment.userId }],
-            metaStatus: 'APPROVED',
-          });
-        }
+        // Guard 5: Live Template Approval Safety Check (never fall back to a random template)
+        const template = await Template.findById(currentStep.templateId);
 
         if (!template || template.metaStatus !== 'APPROVED') {
           error('[Drip Scheduler] Template not approved at send time:', {
@@ -377,10 +370,15 @@ async function runDripSchedulerCycle() {
             errorReason: `Template "${template?.name || 'Step ' + currentStep.order}" is not approved by Meta (Status: ${template?.metaStatus || 'MISSING'}). Approve template to resume sequence.`,
           }).catch(() => {});
 
-          // Release lock and push nextDueAt 30 minutes into future so it doesn't block other enrollments
+          // Stop infinite failed-log loop after 3 attempts by pausing enrollment
+          enrollment.retryCount = (enrollment.retryCount || 0) + 1;
           enrollment.isProcessing = false;
           enrollment.processingStartedAt = null;
-          enrollment.nextDueAt = new Date(Date.now() + 30 * 60 * 1000);
+          if (!template || enrollment.retryCount >= 3) {
+            enrollment.status = 'paused';
+          } else {
+            enrollment.nextDueAt = new Date(Date.now() + 30 * 60 * 1000);
+          }
           await enrollment.save();
           continue;
         }

@@ -9,7 +9,8 @@ exports.listMessages = async (req, res) => {
     const limit = Math.min(100, Math.max(1, Number(req.query.limit) || 30));
     const campaignId = req.query.campaignId;
 
-    const filter = { userId: req.user._id };
+    const targetUserId = req.targetUserId || req.user._id;
+    const filter = { userId: targetUserId };
     if (campaignId) filter.campaignId = campaignId;
 
     const [messages, total] = await Promise.all([
@@ -29,16 +30,17 @@ exports.sendMediaMessage = async (req, res) => {
     if (!to) return fail(res, 'Recipient phone is required');
     if (!req.file?.buffer) return fail(res, 'Media file is required');
 
+    const targetUserId = req.targetUserId || req.user._id;
     const uploaded = await uploadBuffer({
       buffer: req.file.buffer,
       filename: req.file.originalname,
       mimetype: req.file.mimetype,
-      folder: `users/${req.user._id}/media`,
+      folder: `users/${targetUserId}/media`,
     });
 
     const mediaType = ['image', 'video', 'audio', 'document'].includes(type) ? type : 'image';
     const response = await whatsapp.sendMediaMessage(
-      req.user._id,
+      targetUserId,
       to,
       mediaType,
       uploaded.url,
@@ -46,7 +48,7 @@ exports.sendMediaMessage = async (req, res) => {
     );
 
     const msg = await Message.create({
-      userId: req.user._id,
+      userId: targetUserId,
       direction: 'outbound',
       from: 'business',
       to: String(to).replace(/\D/g, ''),

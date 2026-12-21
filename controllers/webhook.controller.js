@@ -1,4 +1,7 @@
 const User = require('../models/User');
+const Contact = require('../models/Contact');
+const Campaign = require('../models/Campaign');
+const Analytics = require('../models/Analytics');
 const Message = require('../models/Message');
 const Conversation = require('../models/Conversation');
 const BotFlow = require('../models/BotFlow');
@@ -625,18 +628,54 @@ async function handleStatusUpdate(user, value) {
       }
     }
 
+    const existingMsg = await Message.findOne({ whatsappMessageId: id });
+    const prevStatus = existingMsg?.status;
+
     // Match by whatsappMessageId (globally unique identifier across all users)
-    const updated = await Message.findOneAndUpdate(
+    let updated = await Message.findOneAndUpdate(
       { whatsappMessageId: id },
       updateFields,
       { new: true }
     );
 
     if (!updated && user?._id) {
-      await Message.findOneAndUpdate(
+      updated = await Message.findOneAndUpdate(
         { userId: user._id, whatsappMessageId: id },
-        updateFields
+        updateFields,
+        { new: true }
       );
+    }
+
+    // Update Campaign counters & daily Analytics when status advances (avoid double-counting)
+    if (updated?.campaignId && prevStatus !== st) {
+      const rank = { pending: 0, sent: 1, delivered: 2, read: 3, failed: -1 };
+      const inc = {};
+      if (st === 'delivered' && (rank[prevStatus] ?? 0) < 2) {
+        inc.delivered = 1;
+      } else if (st === 'read') {
+        if ((rank[prevStatus] ?? 0) < 2) inc.delivered = 1;
+        if ((rank[prevStatus] ?? 0) < 3) inc.read = 1;
+      } else if (st === 'failed' && prevStatus !== 'failed') {
+        inc.failed = 1;
+        if (prevStatus === 'sent') inc.sent = -1;
+      }
+
+      if (Object.keys(inc).length > 0) {
+        await Campaign.findByIdAndUpdate(updated.campaignId, { $inc: inc }).catch(() => {});
+        const start = new Date();
+        start.setUTCHours(0, 0, 0, 0);
+        const analyticsInc = {};
+        if (inc.delivered > 0) analyticsInc.delivered = inc.delivered;
+        if (inc.read > 0) analyticsInc.read = inc.read;
+        if (inc.failed > 0) analyticsInc.failed = inc.failed;
+        if (Object.keys(analyticsInc).length > 0) {
+          await Analytics.findOneAndUpdate(
+            { userId: updated.userId, date: start },
+            { $inc: analyticsInc },
+            { upsert: true }
+          ).catch(() => {});
+        }
+      }
     }
 
     // Also update DripDeliveryLog status if this was a Drip message

@@ -67,15 +67,15 @@ exports.overview = async (req, res) => {
     const dripTotals = dripAgg || { total: 0, sent: 0, delivered: 0, read: 0, failed: 0, replied: 0 };
     const enrollTotals = enrollmentAgg || { total: 0, active: 0, converted: 0, completed: 0, optedOut: 0, paused: 0, failed: 0 };
 
-    // Total outbound across both broadcast + drip
+    // Total outbound across broadcast + drip (only count actually delivered/read as delivered)
     const outbound = (msgTotals.total || 0);
-    const deliveredCount = (msgTotals.delivered + msgTotals.read + msgTotals.sent);
+    const deliveredCount = (msgTotals.delivered + msgTotals.read);
     const deliveredPct = outbound ? Math.round((deliveredCount / outbound) * 100) : 0;
     const readPct = outbound ? Math.round((msgTotals.read / outbound) * 100) : 0;
     const failedPct = outbound ? Math.round((msgTotals.failed / outbound) * 100) : 0;
 
     const dripTotal = dripTotals.total || 0;
-    const dripDeliveredPct = dripTotal ? Math.round(((dripTotals.delivered + dripTotals.sent) / dripTotal) * 100) : 0;
+    const dripDeliveredPct = dripTotal ? Math.round((dripTotals.delivered / dripTotal) * 100) : 0;
     const dripReadPct = dripTotal ? Math.round((dripTotals.read / dripTotal) * 100) : 0;
     const dripReplyPct = dripTotal ? Math.round((dripTotals.replied / dripTotal) * 100) : 0;
 
@@ -221,7 +221,7 @@ exports.dripAnalytics = async (req, res) => {
       });
 
       const totalDispatched = sent + delivered + read + failed;
-      const deliveryRate = totalDispatched > 0 ? Math.round(((delivered + read + sent) / totalDispatched) * 100) : 0;
+      const deliveryRate = totalDispatched > 0 ? Math.round(((delivered + read) / totalDispatched) * 100) : 0;
       const readRate = totalDispatched > 0 ? Math.round((read / totalDispatched) * 100) : 0;
       const replyRate = totalDispatched > 0 ? Math.round((replied / totalDispatched) * 100) : 0;
       const conversionRate = enrollCounts.total > 0 ? Math.round((enrollCounts.converted / enrollCounts.total) * 100) : 0;

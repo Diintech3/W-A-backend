@@ -7,8 +7,8 @@ const campaign = require('../controllers/campaign.controller');
 router.post('/', protect, clientScope, campaign.createCampaign);
 router.get('/', protect, clientScope, campaign.listCampaigns);
 router.get('/:id', protect, clientScope, campaign.getCampaign);
-router.patch('/:id', protect, campaign.updateCampaign);
-router.post('/:id/send', protect, campaign.sendCampaign);
-router.delete('/:id', protect, campaign.deleteCampaign);
+router.patch('/:id', protect, clientScope, campaign.updateCampaign);
+router.post('/:id/send', protect, clientScope, campaign.sendCampaign);
+router.delete('/:id', protect, clientScope, campaign.deleteCampaign);
 
 module.exports = router;

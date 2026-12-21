@@ -98,7 +98,7 @@ exports.assign = async (req, res) => {
   try {
     const { assignedAgent } = req.body;
     const conv = await Conversation.findOneAndUpdate(
-      { _id: req.params.id, userId: req.user._id },
+      { _id: req.params.id, userId: req.targetUserId || req.user._id },
       { assignedAgent: assignedAgent || '' },
       { new: true }
     );
@@ -132,6 +132,8 @@ exports.toggleAiState = async (req, res) => {
   }
 };
 
+const { normalizePhone } = require('../utils/csvParser');
+
 exports.sendTemplate = async (req, res) => {
   try {
     const { phone, templateName, language, variables } = req.body;
@@ -140,7 +142,7 @@ exports.sendTemplate = async (req, res) => {
     }
 
     const targetUserId = req.targetUserId || req.user._id;
-    const cleanPhone = String(phone).replace(/\D/g, '');
+    const cleanPhone = normalizePhone(phone) || String(phone).replace(/\D/g, '');
     if (!cleanPhone) {
       return fail(res, 'Invalid phone number', 400);
     }

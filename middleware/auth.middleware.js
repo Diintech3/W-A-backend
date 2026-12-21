@@ -15,6 +15,10 @@ const protect = async (req, res, next) => {
       .select('-whatsappAccessToken');
     if (!user) return fail(res, 'User not found', 401);
 
+    if (decoded.isApiSharing === true && !user.apiSharing?.isEnabled) {
+      return fail(res, 'API Sharing access has been revoked', 401);
+    }
+
     req.user = user;
     req.isApiSharing = decoded.isApiSharing === true;
     next();

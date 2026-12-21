@@ -285,16 +285,24 @@ async function markMessageRead(userId, messageId) {
 async function fetchMetaTemplates(userId) {
   const user = await User.findById(userId).select('+whatsappAccessToken');
 
-  // Token: user DB se, warna .env fallback
-  const token = user?.whatsappAccessToken || process.env.WHATSAPP_ACCESS_TOKEN;
+  // Prefer user's own credentials, then parentAdmin, then .env fallback
+  let token = user?.whatsappAccessToken;
+  let wabaId = user?.whatsappWabaId;
+
+  if ((!token || !wabaId) && user?.parentAdmin) {
+    const parent = await User.findById(user.parentAdmin).select('+whatsappAccessToken');
+    if (!token) token = parent?.whatsappAccessToken;
+    if (!wabaId) wabaId = parent?.whatsappWabaId;
+  }
+
+  token = token || process.env.WHATSAPP_ACCESS_TOKEN;
   if (!token) {
     const err = new Error('WhatsApp Access Token not configured. Please connect WhatsApp first in Settings.');
     err.statusCode = 400;
     throw err;
   }
 
-  // WABA ID: user ke DB se, warna .env fallback
-  const wabaId = user?.whatsappWabaId || process.env.WABA_ID || process.env.WHATSAPP_WABA_ID;
+  wabaId = wabaId || process.env.WABA_ID || process.env.WHATSAPP_WABA_ID;
   if (!wabaId) {
     const err = new Error('WhatsApp Business Account ID (WABA_ID) not configured. Add it in Settings or .env file.');
     err.statusCode = 400;
@@ -434,14 +442,23 @@ function cleanButtonText(txt, fallback = 'Action') {
  */
 async function createMetaTemplate(adminUserId, templateData) {
   const user = await User.findById(adminUserId).select('+whatsappAccessToken');
-  const token = user?.whatsappAccessToken || process.env.WHATSAPP_ACCESS_TOKEN;
+  let token = user?.whatsappAccessToken;
+  let wabaId = user?.whatsappWabaId;
+
+  if ((!token || !wabaId) && user?.parentAdmin) {
+    const parent = await User.findById(user.parentAdmin).select('+whatsappAccessToken');
+    if (!token) token = parent?.whatsappAccessToken;
+    if (!wabaId) wabaId = parent?.whatsappWabaId;
+  }
+
+  token = token || process.env.WHATSAPP_ACCESS_TOKEN;
   if (!token) {
     const err = new Error('WhatsApp Access Token not configured.');
     err.statusCode = 400;
     throw err;
   }
 
-  const wabaId = user?.whatsappWabaId || process.env.WABA_ID || process.env.WHATSAPP_WABA_ID;
+  wabaId = wabaId || process.env.WABA_ID || process.env.WHATSAPP_WABA_ID;
   if (!wabaId) {
     const err = new Error('WABA_ID not configured. Add it in Settings.');
     err.statusCode = 400;

@@ -59,6 +59,17 @@ async function runCampaignSendJob(campaignId, userId) {
     return;
   }
 
+  if (template.metaStatus && template.metaStatus !== 'APPROVED') {
+    campaign.status = 'failed';
+    await campaign.save();
+    emitToUser(String(userId), 'campaign:progress', {
+      campaignId: String(campaign._id),
+      status: 'failed',
+      error: `Template is not approved by Meta (status: ${template.metaStatus})`,
+    });
+    return;
+  }
+
   const contacts = await Contact.find({
     userId,
     group: { $in: [campaign.targetGroup] },
@@ -74,11 +85,21 @@ async function runCampaignSendJob(campaignId, userId) {
   let failed = 0;
 
   const { resolveTemplateVariables } = require('../services/dripScheduler.service');
+  const rawMapping = campaign.variablesMapping;
+  const mappingArray = Array.isArray(rawMapping)
+    ? rawMapping
+    : rawMapping && typeof rawMapping === 'object'
+      ? Object.entries(rawMapping).map(([position, source]) =>
+          typeof source === 'object' && source !== null
+            ? { position, ...source }
+            : { position, source: String(source), fallback: '' }
+        )
+      : [];
 
   for (let i = 0; i < contacts.length; i++) {
     const contact = contacts[i];
     const phone = normalizePhone(contact.phone) || String(contact.phone).replace(/\D/g, '');
-    const params = resolveTemplateVariables(contact, [], template);
+    const params = resolveTemplateVariables(contact, mappingArray, template);
 
     // Auto-link user conversation to photoshare folder if configured
     if (campaign.photoshareFolderId) {
@@ -172,7 +193,7 @@ exports.runCampaignSendJob = runCampaignSendJob;
 
 exports.createCampaign = async (req, res) => {
   try {
-    const { name, targetGroup, template, scheduledAt, photoshareFolderId } = req.body;
+    const { name, targetGroup, template, scheduledAt, photoshareFolderId, variablesMapping } = req.body;
     if (!name || !targetGroup || !template) {
       return fail(res, 'Name, target group and template are required');
     }
@@ -192,6 +213,7 @@ exports.createCampaign = async (req, res) => {
       photoshareFolderId: photoshareFolderId || null,
       status,
       scheduledAt: status === 'scheduled' ? scheduleDate : null,
+      variablesMapping: variablesMapping || {},
     });
 
     return success(res, { campaign }, 'Campaign created', 201);
@@ -202,7 +224,10 @@ exports.createCampaign = async (req, res) => {
 
 exports.listCampaigns = async (req, res) => {
   try {
-    const campaigns = await Campaign.find({ userId: req.targetUserId }).sort({ createdAt: -1 });
+    const campaigns = await Campaign.find({ userId: req.targetUserId })
+      .populate('template', 'name whatsappTemplateName languageCode category bodyPreview sampleParams headerText footerText headerType')
+      .populate('targetGroup', 'name')
+      .sort({ createdAt: -1 });
     return success(res, { campaigns }, 'Campaigns');
   } catch (e) {
     return fail(res, e.message || 'Failed to list campaigns', 500);
@@ -211,7 +236,9 @@ exports.listCampaigns = async (req, res) => {
 
 exports.getCampaign = async (req, res) => {
   try {
-    const campaign = await Campaign.findOne({ _id: req.params.id, userId: req.targetUserId });
+    const campaign = await Campaign.findOne({ _id: req.params.id, userId: req.targetUserId })
+      .populate('template')
+      .populate('targetGroup', 'name');
     if (!campaign) return fail(res, 'Campaign not found', 404);
 
     const messages = await Message.find({ campaignId: campaign._id })
@@ -226,15 +253,25 @@ exports.getCampaign = async (req, res) => {
 
 exports.updateCampaign = async (req, res) => {
   try {
-    const { name, targetGroup, template, scheduledAt, photoshareFolderId } = req.body;
+    const { name, targetGroup, template, scheduledAt, photoshareFolderId, status, sent, delivered, read, failed, totalContacts, variablesMapping } = req.body;
     const campaign = await Campaign.findOne({ _id: req.params.id, userId: req.targetUserId || req.user._id });
     if (!campaign) return fail(res, 'Campaign not found', 404);
-    if (campaign.status === 'running') return fail(res, 'Cannot edit a running campaign');
+    if (campaign.status === 'running' && status !== 'completed' && status !== 'failed') {
+      return fail(res, 'Cannot edit a running campaign');
+    }
 
     if (name !== undefined) campaign.name = name;
     if (targetGroup !== undefined) campaign.targetGroup = targetGroup;
     if (template !== undefined) campaign.template = template;
     if (photoshareFolderId !== undefined) campaign.photoshareFolderId = photoshareFolderId || null;
+    if (status !== undefined) campaign.status = status;
+    if (sent !== undefined) campaign.sent = sent;
+    if (delivered !== undefined) campaign.delivered = delivered;
+    if (read !== undefined) campaign.read = read;
+    if (failed !== undefined) campaign.failed = failed;
+    if (totalContacts !== undefined) campaign.totalContacts = totalContacts;
+    if (variablesMapping !== undefined) campaign.variablesMapping = variablesMapping;
+
     if (scheduledAt !== undefined) {
       if (scheduledAt) {
         const scheduleDate = new Date(scheduledAt);
@@ -268,24 +305,40 @@ exports.deleteCampaign = async (req, res) => {
 
 exports.sendCampaign = async (req, res) => {
   try {
-    const campaign = await Campaign.findOne({ _id: req.params.id, userId: req.targetUserId || req.user._id });
+    const targetUserId = req.targetUserId || req.user._id;
+    const campaign = await Campaign.findOne({ _id: req.params.id, userId: targetUserId });
     if (!campaign) return fail(res, 'Campaign not found', 404);
 
     if (campaign.status === 'running') {
       return fail(res, 'Campaign is already running');
     }
 
+    const template = await Template.findOne({
+      _id: campaign.template,
+      $or: [{ userId: targetUserId }, { assignedTo: targetUserId }],
+    });
+    if (!template) {
+      return fail(res, 'Template not found for this campaign', 404);
+    }
+    if (template.metaStatus && template.metaStatus !== 'APPROVED') {
+      return fail(
+        res,
+        `Cannot send campaign: template "${template.name}" is not approved by Meta (status: ${template.metaStatus})`,
+        400
+      );
+    }
+
     campaign.status = 'running';
     campaign.scheduledAt = null;
     await campaign.save();
 
-    emitToUser(String(req.targetUserId || req.user._id), 'campaign:progress', {
+    emitToUser(String(targetUserId), 'campaign:progress', {
       campaignId: String(campaign._id),
       status: 'started',
     });
 
     setImmediate(() => {
-      runCampaignSendJob(campaign._id, req.targetUserId || req.user._id).catch((err) => {
+      runCampaignSendJob(campaign._id, targetUserId).catch((err) => {
         console.error('Campaign send error:', err);
       });
     });

@@ -18,6 +18,7 @@ const campaignSchema = new mongoose.Schema(
     delivered: { type: Number, default: 0 },
     read: { type: Number, default: 0 },
     failed: { type: Number, default: 0 },
+    variablesMapping: { type: mongoose.Schema.Types.Mixed, default: {} },
   },
   { timestamps: true }
 );
