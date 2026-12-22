@@ -443,8 +443,11 @@ exports.adminUpdateTemplate = async (req, res) => {
     for (const k of allowed) {
       if (req.body[k] !== undefined) update[k] = req.body[k];
     }
+    const filter = req.user.role === 'superadmin'
+      ? { _id: req.params.templateId }
+      : { _id: req.params.templateId, createdByAdmin: req.user._id };
     const template = await Template.findOneAndUpdate(
-      { _id: req.params.templateId, createdByAdmin: req.user._id },
+      filter,
       update,
       { new: true }
     );
@@ -748,10 +751,13 @@ exports.adminApproveAndSubmit = async (req, res) => {
 exports.adminDirectApprove = async (req, res) => {
   try {
     const { templateId } = req.params;
-    const template = await Template.findOne({
-      _id: templateId,
-      $or: [{ userId: req.user._id }, { createdByAdmin: req.user._id }],
-    });
+    const filter = req.user.role === 'superadmin'
+      ? { _id: templateId }
+      : {
+          _id: templateId,
+          $or: [{ userId: req.user._id }, { createdByAdmin: req.user._id }],
+        };
+    const template = await Template.findOne(filter);
 
     if (!template) {
       return fail(res, 'Template not found or not owned by you', 404);
